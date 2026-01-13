@@ -21,9 +21,7 @@ class Config:
             "SLACK_BOT_TOKEN",
             "SLACK_APP_TOKEN",
             "LLM_API_URL",
-            "LLM_MODEL",
-            "SSH_USERNAME",
-            "SSH_PASSWORD"
+            "LLM_MODEL"
         ]
         missing = [attr for attr in required if not getattr(cls, attr)]
         if missing:

@@ -15,7 +15,22 @@ Slack-based security email advisor that analyzes vulnerability emails and provid
 
 1. **Build Image**
 ```bash
-docker build -t derumo:latest .
+docker login core.harbor.cloudcore-tu.net
+g.qu@ntt.com
+docker tag derumo:latest core.harbor.cloudcore-tu.net/aggpf/derumo:latest
+docker push core.harbor.cloudcore-tu.net/aggpf/derumo:latest
+
+docker tag derumo:latest quguangyu/derumo:latest
+docker push quguangyu/derumo:latest
+```
+
+
+
+```bash
+docker buildx build \
+  --platform=linux/amd64 \
+  -t derumo:latest \
+  .
 ```
 
 2. **Run Container**

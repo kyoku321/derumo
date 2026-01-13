@@ -4,8 +4,8 @@
 replicaCount: 1
 
 image:
-  repository: derumo
-  pullPolicy: IfNotPresent
+  repository: quguangyu/derumo
+  pullPolicy: Always
   # Overridden if tag is provided
   tag: "latest"
 
