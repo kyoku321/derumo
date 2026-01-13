@@ -37,6 +37,12 @@ spec:
               value: {{ .Values.llm.apiUrl | quote }}
             - name: LLM_MODEL
               value: {{ .Values.llm.model | quote }}
+            - name: LLM_ENABLE_THINKING
+              value: {{ .Values.llm.enableThinking | quote }}
+            - name: LLM_TEMPERATURE
+              value: {{ .Values.llm.temperature | quote }}
+            - name: LLM_TOP_P
+              value: {{ .Values.llm.topP | quote }}
             - name: DEBUG
               value: {{ .Values.llm.debug | quote }}
           volumeMounts:

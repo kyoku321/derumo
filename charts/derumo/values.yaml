@@ -19,6 +19,9 @@ slack:
 llm:
   apiUrl: "https://glm.aggpf.gpu-k8s.cloudcore-tu.net/v1/chat/completions"
   model: "glm-4.7-fp8"
+  enableThinking: "True"
+  temperature: "0.0"
+  topP: "1.0"
   debug: "True"
 
 # Hosts Configuration (Injected via ConfigMap)
