@@ -1,17 +1,20 @@
-from typing import Dict, List
-from src.models.email import EmailParseResult
+from typing import Dict, List, Optional
+from src.models.email import VulnerabilityInfo
 
 class Messages:
     @staticmethod
-    def create_skip_message(result: EmailParseResult) -> str:
+    def create_skip_message(vuln: VulnerabilityInfo) -> str:
+        """Create message for low-risk vulnerabilities (level 1-4)"""
         return (
-            f"🔵 *风险等级 {result.risk_level} - 无需处理*\n\n"
-            f"风险等级低于 5，按照策略无需采取行动。\n"
-            f"可以忽略此漏洞。"
+            f"🔵 **リスクレベル {vuln.risk_level} - 対応不要**\n\n"
+            f"脆弱性ID: {vuln.vulnerability_id}\n"
+            f"タイトル: {vuln.title}\n\n"
+            f"リスクレベル{vuln.risk_level}は無視できます。"
         )
     
     @staticmethod
-    def create_confirmation_blocks(result: EmailParseResult) -> List[Dict]:
+    def create_confirmation_blocks(vuln: VulnerabilityInfo) -> List[Dict]:
+        """Create interactive confirmation blocks for high-risk vulnerabilities"""
         host_options = [
             {
                 "text": {
@@ -20,7 +23,7 @@ class Messages:
                 },
                 "value": host
             }
-            for host in result.target_hosts
+            for host in vuln.target_hosts
         ]
         
         return [
@@ -28,7 +31,7 @@ class Messages:
                 "type": "header",
                 "text": {
                     "type": "plain_text",
-                    "text": f"🔴 需要立即处理的安全漏洞 (风险等级 {result.risk_level})"
+                    "text": f"🔴 緊急対応が必要 (リスクレベル {vuln.risk_level})"
                 }
             },
             {
@@ -36,27 +39,27 @@ class Messages:
                 "fields": [
                     {
                         "type": "mrkdwn",
-                        "text": f"*漏洞 ID:* {result.vulnerability_id}"
+                        "text": f"*脆弱性ID:* {vuln.vulnerability_id}"
                     },
                     {
                         "type": "mrkdwn",
-                        "text": f"*CVE ID:* {result.cve_id}"
+                        "text": f"*CVE ID:* {vuln.cve_id}"
                     },
                     {
                         "type": "mrkdwn",
-                        "text": f"*目标主机:* {', '.join(result.target_hosts)}"
+                        "text": f"*対象ホスト:* {', '.join(vuln.target_hosts)}"
                     },
                     {
                         "type": "mrkdwn",
-                        "text": f"*软件包:* {result.package_name}"
+                        "text": f"*パッケージ:* {vuln.package_name}"
                     },
                     {
                         "type": "mrkdwn",
-                        "text": f"*期限:* {result.deadline}"
+                        "text": f"*対策期限:* {vuln.deadline}"
                     },
                     {
                         "type": "mrkdwn",
-                        "text": f"*CVSS:* {result.cvss_score}"
+                        "text": f"*CVSS:* {vuln.cvss_score}"
                     }
                 ]
             },
@@ -64,7 +67,7 @@ class Messages:
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": f"*标题:* {result.title}"
+                    "text": f"*タイトル:* {vuln.title}"
                 }
             },
             {
@@ -75,15 +78,16 @@ class Messages:
                 "block_id": "host_select",
                 "element": {
                     "type": "static_select",
+                    "action_id": "host_select_action",
                     "placeholder": {
                         "type": "plain_text",
-                        "text": "选择目标主机"
+                        "text": "対象ホストを選択"
                     },
                     "options": host_options
                 },
                 "label": {
                     "type": "plain_text",
-                    "text": "目标主机"
+                    "text": "対象ホスト"
                 }
             },
             {
@@ -91,15 +95,16 @@ class Messages:
                 "block_id": "package_input",
                 "element": {
                     "type": "plain_text_input",
+                    "action_id": "package_input_action",
                     "placeholder": {
                         "type": "plain_text",
-                        "text": "软件包名称"
+                        "text": "パッケージ名"
                     },
-                    "initial_value": result.package_name
+                    "initial_value": vuln.package_name
                 },
                 "label": {
                     "type": "plain_text",
-                    "text": "软件包名称"
+                    "text": "パッケージ名"
                 }
             },
             {
@@ -109,8 +114,9 @@ class Messages:
                         "type": "button",
                         "text": {
                             "type": "plain_text",
-                            "text": "✅ 执行补丁"
+                            "text": "✅ 補丁修復を開始"
                         },
+                        "value": vuln.vulnerability_id,
                         "style": "primary",
                         "action_id": "execute_patch"
                     },
@@ -118,7 +124,7 @@ class Messages:
                         "type": "button",
                         "text": {
                             "type": "plain_text",
-                            "text": "❌ 取消"
+                            "text": "❌ キャンセル"
                         },
                         "style": "danger",
                         "action_id": "cancel_patch"
@@ -128,14 +134,40 @@ class Messages:
         ]
     
     @staticmethod
-    def create_executing_blocks() -> List[Dict]:
-        return [
+    def create_step_confirmation_blocks(step_info: Dict, current_step: int, total_steps: int, previous_result: Optional[str] = None) -> List[Dict]:
+        """Create confirmation blocks for individual command execution step"""
+        blocks = []
+        
+        # Show previous step result if available
+        if previous_result:
+            blocks.append({
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": f"*前回の実行結果:*\n```\n{previous_result[:500]}{'...' if len(previous_result) > 500 else ''}\n```"
+                }
+            })
+            blocks.append({"type": "divider"})
+        
+        # Current step info
+        blocks.extend([
             {
-                "type": "context",
-                "elements": [
+                "type": "header",
+                "text": {
+                    "type": "plain_text",
+                    "text": f"ステップ {current_step}/{total_steps}: {step_info['description']}"
+                }
+            },
+            {
+                "type": "section",
+                "fields": [
                     {
                         "type": "mrkdwn",
-                        "text": "⏳ 正在执行安全补丁操作..."
+                        "text": f"*アクション:* {step_info['action']}"
+                    },
+                    {
+                        "type": "mrkdwn",
+                        "text": f"*コマンド:*\n```{step_info['command']}```"
                     }
                 ]
             },
@@ -146,10 +178,45 @@ class Messages:
                         "type": "button",
                         "text": {
                             "type": "plain_text",
-                            "text": "⏳ 执行中..."
+                            "text": "✅ 実行する"
                         },
+                        "value": str(current_step),
                         "style": "primary",
-                        "action_id": "executing"
+                        "action_id": "execute_step"
+                    },
+                    {
+                        "type": "button",
+                        "text": {
+                            "type": "plain_text",
+                            "text": "⏭️ スキップ"
+                        },
+                        "value": str(current_step),
+                        "action_id": "skip_step"
+                    },
+                    {
+                        "type": "button",
+                        "text": {
+                            "type": "plain_text",
+                            "text": "❌ 中止"
+                        },
+                        "style": "danger",
+                        "action_id": "abort_execution"
+                    }
+                ]
+            }
+        ])
+        
+        return blocks
+    
+    @staticmethod
+    def create_executing_blocks() -> List[Dict]:
+        return [
+            {
+                "type": "context",
+                "elements": [
+                    {
+                        "type": "mrkdwn",
+                        "text": "⏳ コマンドを実行中..."
                     }
                 ]
             }
@@ -159,25 +226,18 @@ class Messages:
     def create_completed_blocks() -> List[Dict]:
         return [
             {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": "✅ *補丁修復が完了しました*"
+                }
+            },
+            {
                 "type": "context",
                 "elements": [
                     {
                         "type": "mrkdwn",
-                        "text": "✅ 安全补丁操作已完成"
-                    }
-                ]
-            },
-            {
-                "type": "actions",
-                "elements": [
-                    {
-                        "type": "button",
-                        "text": {
-                            "type": "plain_text",
-                            "text": "✅ 已完成"
-                        },
-                        "style": "primary",
-                        "action_id": "completed"
+                        "text": "全てのステップが正常に実行されました。"
                     }
                 ]
             }

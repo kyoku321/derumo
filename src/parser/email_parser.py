@@ -57,11 +57,11 @@ class EmailParser:
 
             if Config.DEBUG:
                 print(f"\n{'='*60}")
-                print(f"✅ 邮件解析成功！")
-                print(f"   Risk Level: {result.risk_level}")
-                print(f"   Package: {result.package_name}")
-                print(f"   CVE ID: {result.cve_id}")
-                print(f"   Title: {result.title}")
+                print(f"✅ メール解析成功！")
+                print(f"   System: {result.system_name}")
+                print(f"   Vulnerabilities: {len(result.vulnerabilities)}")
+                for i, vuln in enumerate(result.vulnerabilities, 1):
+                    print(f"   [{i}] ID: {vuln.vulnerability_id}, Risk: {vuln.risk_level}, Package: {vuln.package_name}")
                 print(f"{'='*60}\n")
 
             return result
