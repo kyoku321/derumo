@@ -1,12 +1,19 @@
 import json
-from typing import List, Callable
+from typing import List
 from src.llm.client import LLMClient
 from src.llm.command_prompts import COMMAND_DECISION_PROMPT
 from src.skills.ssh_operations import SSHManager
-from src.state.state_manager import ExecutionStep, ExecutionState
+
+class ExecutionStep:
+    """Represents a single execution step"""
+    def __init__(self, step_number: int, action: str, command: str, description: str):
+        self.step_number = step_number
+        self.action = action
+        self.command = command
+        self.description = description
 
 class AgentExecutor:
-    """Orchestrates interactive step-by-step patch execution"""
+    """Generates command suggestions for patch execution (advisory mode only)"""
     
     def __init__(self, llm_client: LLMClient, ssh_manager: SSHManager):
         self.llm = llm_client
@@ -114,28 +121,6 @@ class AgentExecutor:
             ]
         else:
             raise Exception(f"Unsupported OS type: {os_type}")
-    
-    def execute_step(self, hostname: str, step: ExecutionStep) -> str:
-        """
-        Execute a single step
-        
-        Args:
-            hostname: Target host
-            step: ExecutionStep to execute
-            
-        Returns:
-            Command output
-        """
-        try:
-            result = self.ssh.execute_command(hostname, step.command)
-            step.result = result
-            step.executed = True
-            return result
-        except Exception as e:
-            error_msg = f"実行エラー: {str(e)}"
-            step.result = error_msg
-            step.executed = True
-            return error_msg
     
     def _extract_json(self, text: str) -> str:
         """Extract JSON from LLM response"""

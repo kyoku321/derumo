@@ -1,11 +1,8 @@
 import re
-import json
 from slack_bolt.app.async_app import AsyncApp
 from slack_sdk.web.async_client import AsyncWebClient
 from src.parser.email_parser import EmailParser
 from src.skills.executor import AgentExecutor
-from src.bot.messages import Messages
-from src.state.state_manager import StateManager, ExecutionState
 from src.config import Config
 
 RISK_LEVEL_PATTERN = re.compile(r"リスクレベル")
@@ -15,7 +12,6 @@ class SlackBotHandler:
         self.app = app
         self.parser = parser
         self.executor = executor
-        self.state_manager = StateManager()
         self.setup_handlers()
     
     def setup_handlers(self):
@@ -23,7 +19,7 @@ class SlackBotHandler:
         async def handle_security_email(message, client: AsyncWebClient, say, logger):
             """Handle incoming security email messages"""
             print(f"\n{'='*60}")
-            print(f"🚨 handle_security_email called")
+            print(f"🚨 Security email detected")
             print(f"{'='*60}\n")
 
             channel_id = message["channel"]
@@ -56,37 +52,44 @@ class SlackBotHandler:
                 if Config.DEBUG:
                     print(f"✅ Parsed {len(email_result.vulnerabilities)} vulnerabilities")
 
-                # Process each vulnerability separately
-                for vuln in email_result.vulnerabilities:
+                # Filter for risk level 5
+                risk_5_vulns = [v for v in email_result.vulnerabilities if v.risk_level >= 5]
+                
+                if risk_5_vulns:
+                    # If there's at least one risk 5, only process risk 5s
                     if Config.DEBUG:
-                        print(f"\n📋 Processing vulnerability ID: {vuln.vulnerability_id}")
-                        print(f"   Risk Level: {vuln.risk_level}")
-                        print(f"   Package: {vuln.package_name}")
+                        print(f"🚨 Risk level 5 detected. Processing {len(risk_5_vulns)} vulnerabilities.")
 
-                    if vuln.risk_level >= 5:
-                        # High risk - needs immediate action
-                        await client.reactions_add(
-                            channel=channel_id,
-                            timestamp=ts,
-                            name="red_circle"
-                        )
+                    # Add red emoji once
+                    await client.reactions_add(
+                        channel=channel_id,
+                        timestamp=ts,
+                        name="red_circle"
+                    )
 
-                        blocks = Messages.create_confirmation_blocks(vuln)
+                    # Post advice for each risk 5 vulnerability
+                    for vuln in risk_5_vulns:
+                        advice_message = await self._generate_advice(vuln)
                         await client.chat_postMessage(
                             channel=channel_id,
                             thread_ts=ts,
-                            blocks=blocks,
-                            text=f"緊急対応が必要 (リスクレベル {vuln.risk_level})"
+                            text=advice_message
                         )
-                    else:
-                        # Low risk - just note and skip
-                        await client.reactions_add(
-                            channel=channel_id,
-                            timestamp=ts,
-                            name="large_blue_circle"
-                        )
+                else:
+                    # Only low risk vulnerabilities
+                    if Config.DEBUG:
+                        print(f"🔵 No risk level 5 detected. Processing all {len(email_result.vulnerabilities)} low-risk vulnerabilities.")
 
-                        skip_message = Messages.create_skip_message(vuln)
+                    # Add blue emoji once
+                    await client.reactions_add(
+                        channel=channel_id,
+                        timestamp=ts,
+                        name="large_blue_circle"
+                    )
+
+                    # Post skip message for each
+                    for vuln in email_result.vulnerabilities:
+                        skip_message = self._create_skip_message(vuln)
                         await client.chat_postMessage(
                             channel=channel_id,
                             thread_ts=ts,
@@ -94,6 +97,12 @@ class SlackBotHandler:
                         )
 
             except Exception as e:
+                # Handle "already_reacted" separately if it somehow occurs
+                if "already_reacted" in str(e):
+                    if Config.DEBUG:
+                        print("⚠️ Already reacted to this message.")
+                    return
+
                 if Config.DEBUG:
                     print(f"❌ Email parsing failed: {str(e)}")
                     import traceback
@@ -104,302 +113,60 @@ class SlackBotHandler:
                     thread_ts=ts,
                     text=f"❌ メール解析エラー: {str(e)}"
                 )
+    
+    def _create_skip_message(self, vuln) -> str:
+        """Create message for low-risk vulnerabilities"""
+        return (
+            f"🔵 **リスクレベル {vuln.risk_level} - 対応不要**\n\n"
+            f"脆弱性ID: {vuln.vulnerability_id}\n"
+            f"タイトル: {vuln.title}\n\n"
+            f"リスクレベル{vuln.risk_level}は無視できます。"
+        )
+    
+    async def _generate_advice(self, vuln) -> str:
+        """Generate command suggestions for high-risk vulnerabilities"""
+        # Build advice message header
+        advice = f"🔴 **リスクレベル {vuln.risk_level} - 緊急対応が必要**\n\n"
+        advice += f"**脆弱性情報:**\n"
+        advice += f"- ID: {vuln.vulnerability_id}\n"
+        advice += f"- タイトル: {vuln.title}\n"
+        advice += f"- CVE: {vuln.cve_id}\n"
+        advice += f"- 対象ホスト: {', '.join(vuln.target_hosts)}\n"
+        advice += f"- パッケージ: {vuln.package_name}\n"
+        advice += f"- 対策期限: {vuln.deadline}\n"
+        advice += f"- CVSS: {vuln.cvss_score}\n\n"
         
-        @self.app.action("execute_patch")
-        async def handle_execute_patch(ack, body, client: AsyncWebClient):
-            """Start patch execution - create execution plan"""
-            await ack()
-            
-            channel_id = body["channel"]["id"]
-            thread_ts = body["message"]["thread_ts"]
-            message_ts = body["message"]["ts"]
-            
+        # Generate command suggestions for each host
+        advice += "**推奨される対応手順:**\n\n"
+        
+        for host in vuln.target_hosts:
             try:
-                values = body["state"]["values"]
-                target_host = values["host_select"]["host_select_action"]["selected_option"]["value"]
-                package_name = values["package_input"]["package_input_action"]["value"]
-                vulnerability_id = body["actions"][0].get("value", "unknown")
+                # Check if host exists in configuration
+                if host not in self.executor.ssh.hosts:
+                    advice += f"⚠️ {host}: ホスト設定が見つかりません\n\n"
+                    continue
                 
-                if Config.DEBUG:
-                    print(f"\n🚀 Starting patch execution")
-                    print(f"   Host: {target_host}")
-                    print(f"   Package: {package_name}")
-                    print(f"   Vuln ID: {vulnerability_id}\n")
+                host_info = self.executor.ssh.get_host_info(host)
                 
-                # Update original confirmation message to remove buttons
-                await client.chat_update(
-                    channel=channel_id,
-                    ts=message_ts,
-                    text=f"✅ 選択完了: `{target_host}` の `{package_name}` - 実行計画を作成中..."
-                )
-                
-                # Post processing message in thread
-                await client.chat_postMessage(
-                    channel=channel_id,
-                    thread_ts=thread_ts,
-                    text=f"🔄 `{target_host}` の `{package_name}` の補丁修復を準備中..."
-                )
-                
-                # Generate execution plan using vLLM
-                host_info = self.executor.ssh.get_host_info(target_host)
+                # Generate execution plan
                 execution_plan = self.executor.plan_execution(
-                    hostname=target_host,
-                    package_name=package_name,
-                    task_description=f"{package_name} のセキュリティパッチ適用"
+                    hostname=host,
+                    package_name=vuln.package_name,
+                    task_description=f"{vuln.package_name} のセキュリティパッチ適用"
                 )
                 
-                if Config.DEBUG:
-                    print(f"📋 Generated {len(execution_plan)} steps")
-                
-                # Save state
-                state = ExecutionState(
-                    vulnerability_id=vulnerability_id,
-                    hostname=target_host,
-                    package_name=package_name,
-                    os_type=host_info.os_type,
-                    execution_plan=execution_plan,
-                    current_step_index=0
-                )
-                self.state_manager.save_state(thread_ts, state)
-                
-                # Show first step for user confirmation
-                current_step = state.current_step
-                if current_step:
-                    step_blocks = Messages.create_step_confirmation_blocks(
-                        step_info={
-                            "action": current_step.action,
-                            "command": current_step.command,
-                            "description": current_step.description
-                        },
-                        current_step=current_step.step_number,
-                        total_steps=len(execution_plan),
-                        previous_result=None
-                    )
-                    
-                    await client.chat_postMessage(
-                        channel=channel_id,
-                        thread_ts=thread_ts,
-                        blocks=step_blocks,
-                        text=f"ステップ {current_step.step_number}: {current_step.description}"
-                    )
+                advice += f"**{host}** (OS: {host_info.os_type}):\n"
+                for step in execution_plan:
+                    advice += f"{step.step_number}. {step.description}\n"
+                    advice += f"   ```\n   {step.command}\n   ```\n"
+                advice += "\n"
                 
             except Exception as e:
                 if Config.DEBUG:
-                    print(f"❌ Execution planning failed: {str(e)}")
-                    import traceback
-                    traceback.print_exc()
-                
-                await client.chat_postMessage(
-                    channel=channel_id,
-                    thread_ts=thread_ts,
-                    text=f"❌ 実行計画エラー: {str(e)}"
-                )
+                    print(f"❌ Failed to generate advice for {host}: {e}")
+                advice += f"⚠️ {host}: コマンド生成エラー - {str(e)}\n\n"
         
-        @self.app.action("execute_step")
-        async def handle_execute_step(ack, body, client: AsyncWebClient):
-            """Execute a single step and show next step"""
-            await ack()
-            
-            channel_id = body["channel"]["id"]
-            thread_ts = body["message"]["thread_ts"]
-            message_ts = body["message"]["ts"]
-            
-            try:
-                # Get state
-                state = self.state_manager.get_state(thread_ts)
-                if not state:
-                    await client.chat_postMessage(
-                        channel=channel_id,
-                        thread_ts=thread_ts,
-                        text="❌ 実行状態が見つかりません"
-                    )
-                    return
-                
-                current_step = state.current_step
-                if not current_step:
-                    await client.chat_postMessage(
-                        channel=channel_id,
-                        thread_ts=thread_ts,
-                        text="❌ 実行ステップが見つかりません"
-                    )
-                    return
-                
-                # Update message to show execution
-                await client.chat_update(
-                    channel=channel_id,
-                    ts=message_ts,
-                    blocks=Messages.create_executing_blocks(),
-                    text="実行中..."
-                )
-                
-                # Execute the command
-                if Config.DEBUG:
-                    print(f"\n⚙️ Executing step {current_step.step_number}")
-                    print(f"   Command: {current_step.command}\n")
-                
-                result = self.executor.execute_step(state.hostname, current_step)
-                
-                # Post result
-                await client.chat_postMessage(
-                    channel=channel_id,
-                    thread_ts=thread_ts,
-                    text=f"✅ ステップ {current_step.step_number} 完了\n```\n{result[:1000]}\n```"
-                )
-                
-                # Move to next step
-                state.advance_step()
-                self.state_manager.save_state(thread_ts, state)
-                
-                next_step = state.current_step
-                if next_step:
-                    # Show next step
-                    step_blocks = Messages.create_step_confirmation_blocks(
-                        step_info={
-                            "action": next_step.action,
-                            "command": next_step.command,
-                            "description": next_step.description
-                        },
-                        current_step=next_step.step_number,
-                        total_steps=len(state.execution_plan),
-                        previous_result=result
-                    )
-                    
-                    await client.chat_update(
-                        channel=channel_id,
-                        ts=message_ts,
-                        blocks=step_blocks,
-                        text=f"ステップ {next_step.step_number}: {next_step.description}"
-                    )
-                else:
-                    # All steps completed
-                    await client.chat_update(
-                        channel=channel_id,
-                        ts=message_ts,
-                        blocks=Messages.create_completed_blocks(),
-                        text="完了"
-                    )
-                    
-                    await client.chat_postMessage(
-                        channel=channel_id,
-                        thread_ts=thread_ts,
-                        text=f"✅ **補丁修復完了**\n\n全 {len(state.execution_plan)} ステップが正常に実行されました。"
-                    )
-                    
-                    # Clear state
-                    self.state_manager.clear_state(thread_ts)
-            
-            except Exception as e:
-                if Config.DEBUG:
-                    print(f"❌ Step execution failed: {str(e)}")
-                    import traceback
-                    traceback.print_exc()
-                
-                await client.chat_postMessage(
-                    channel=channel_id,
-                    thread_ts=thread_ts,
-                    text=f"❌ ステップ実行エラー: {str(e)}"
-                )
+        advice += "---\n"
+        advice += "⚠️ **注意**: 上記コマンドは参考です。実行前に内容を確認してください。"
         
-        @self.app.action("skip_step")
-        async def handle_skip_step(ack, body, client: AsyncWebClient):
-            """Skip current step and move to next"""
-            await ack()
-            
-            channel_id = body["channel"]["id"]
-            thread_ts = body["message"]["thread_ts"]
-            message_ts = body["message"]["ts"]
-            
-            try:
-                state = self.state_manager.get_state(thread_ts)
-                if not state:
-                    return
-                
-                current_step = state.current_step
-                if current_step:
-                    await client.chat_postMessage(
-                        channel=channel_id,
-                        thread_ts=thread_ts,
-                        text=f"⏭️ ステップ {current_step.step_number} をスキップしました"
-                    )
-                
-                # Move to next step
-                state.advance_step()
-                self.state_manager.save_state(thread_ts, state)
-                
-                next_step = state.current_step
-                if next_step:
-                    step_blocks = Messages.create_step_confirmation_blocks(
-                        step_info={
-                            "action": next_step.action,
-                            "command": next_step.command,
-                            "description": next_step.description
-                        },
-                        current_step=next_step.step_number,
-                        total_steps=len(state.execution_plan),
-                        previous_result="(スキップ)"
-                    )
-                    
-                    await client.chat_update(
-                        channel=channel_id,
-                        ts=message_ts,
-                        blocks=step_blocks,
-                        text=f"ステップ {next_step.step_number}"
-                    )
-                else:
-                    await client.chat_update(
-                        channel=channel_id,
-                        ts=message_ts,
-                        text="完了（一部スキップ）"
-                    )
-                    self.state_manager.clear_state(thread_ts)
-            
-            except Exception as e:
-                if Config.DEBUG:
-                    print(f"❌ Skip failed: {str(e)}")
-        
-        @self.app.action("abort_execution")
-        async def handle_abort_execution(ack, body, client: AsyncWebClient):
-            """Abort entire execution"""
-            await ack()
-            
-            channel_id = body["channel"]["id"]
-            thread_ts = body["message"]["thread_ts"]
-            message_ts = body["message"]["ts"]
-            
-            # Clear state
-            self.state_manager.clear_state(thread_ts)
-            
-            await client.chat_update(
-                channel=channel_id,
-                ts=message_ts,
-                text="❌ 実行を中止しました"
-            )
-            
-            await client.chat_postMessage(
-                channel=channel_id,
-                thread_ts=thread_ts,
-                text="🛑 補丁修復を中止しました"
-            )
-        
-        @self.app.action("cancel_patch")
-        async def handle_cancel_patch(ack, body, client: AsyncWebClient):
-            """Cancel patch before execution starts"""
-            await ack()
-            
-            channel_id = body["channel"]["id"]
-            message_ts = body["message"]["ts"]
-            thread_ts = body["message"].get("thread_ts", message_ts)
-            
-            # Update original message to show cancelled status
-            await client.chat_update(
-                channel=channel_id,
-                ts=message_ts,
-                text="❌ キャンセルしました"
-            )
-            
-            # Post cancellation confirmation in thread
-            await client.chat_postMessage(
-                channel=channel_id,
-                thread_ts=thread_ts,
-                text="❌ 補丁修復をキャンセルしました"
-            )
+        return advice

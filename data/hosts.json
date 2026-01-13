@@ -1,14 +1,10 @@
 {
   "server2": {
-    "hostname": "server2",
+    "hostname": "server2.example.com",
     "os_type": "ubuntu"
   },
-  "server3": {
-    "hostname": "server3.example.com",
-    "os_type": "amzn"
-  },
-  "server4": {
-    "hostname": "server4.example.com",
-    "os_type": "centos"
+  "jump1": {
+    "hostname": "jump1.example.com",
+    "os_type": "ubuntu"
   }
 }
