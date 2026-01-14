@@ -6,5 +6,9 @@
   "jump1": {
     "hostname": "jump1.example.com",
     "os_type": "ubuntu"
+  },
+  "api-client01": {
+    "hostname": "api-client01.example.com",
+    "os_type": "Amazon Linux AMI 2"
   }
 }

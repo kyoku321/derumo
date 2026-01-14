@@ -11,10 +11,12 @@ image:
 
 # Security Tokens (Sensitive - passed via Secret)
 slack:
-  # botToken: ""
-  # appToken: "xapp-1-A0A70BJ5Y59-10229466094967-061573195d6def2ca298ff57e249ad750530c9bc084cc15547a176c5b0444244"
-  botToken: "xoxb-10188929265009-10272013678341-TBV1CPvhQnaCgyY3iE3DhobQ"
-  appToken: "xapp-1-A0A870QRXUL-10272329003237-43f296eef33794b8e68029bbbecfe0663a4e3a7334af49a0f2766a2e3be43759"
+  # Production
+  botToken: "xoxb-18775936902-10289500206262-G6npkn03ksdLNJkRX1GxsFHs"
+  appToken: "xapp-1-A0A70BJ5Y59-10229466094967-061573195d6def2ca298ff57e249ad750530c9bc084cc15547a176c5b0444244"
+  # Dev
+  # botToken: "xoxb-10188929265009-10272013678341-TBV1CPvhQnaCgyY3iE3DhobQ"
+  # appToken: "xapp-1-A0A870QRXUL-10272329003237-43f296eef33794b8e68029bbbecfe0663a4e3a7334af49a0f2766a2e3be43759"
 # LLM Configuration
 llm:
   apiUrl: "https://glm.aggpf.gpu-k8s.cloudcore-tu.net/v1/chat/completions"

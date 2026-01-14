@@ -52,8 +52,36 @@ class SlackBotHandler:
                 if Config.DEBUG:
                     print(f"✅ Parsed {len(email_result.vulnerabilities)} vulnerabilities")
 
+                # Filter vulnerabilities based on keywords and risk level
+                filtered_vulns = []
+                for vuln in email_result.vulnerabilities:
+                    title = vuln.title
+                    risk = vuln.risk_level
+                    
+                    # 1. Ignore if title contains "更新"
+                    if "更新" in title:
+                        if Config.DEBUG:
+                            print(f"⏩ Ignoring vulnerability (Keyword: 更新): {title}")
+                        continue
+                    
+                    # 2. Ignore if title contains "初報" and risk is 1-4
+                    if "初報" in title and risk < 5:
+                        if Config.DEBUG:
+                            print(f"⏩ Ignoring vulnerability (Keyword: 初報, Risk: {risk}): {title}")
+                        continue
+                    
+                    filtered_vulns.append(vuln)
+
+                if not filtered_vulns:
+                    if Config.DEBUG:
+                        print("ℹ️ No vulnerabilities remaining after filtering.")
+                    return
+
+                if Config.DEBUG:
+                    print(f"✅ {len(filtered_vulns)} vulnerabilities remaining after filtering")
+
                 # Filter for risk level 5
-                risk_5_vulns = [v for v in email_result.vulnerabilities if v.risk_level >= 5]
+                risk_5_vulns = [v for v in filtered_vulns if v.risk_level >= 5]
                 
                 if risk_5_vulns:
                     # If there's at least one risk 5, only process risk 5s
@@ -88,7 +116,7 @@ class SlackBotHandler:
                     )
 
                     # Post skip message for each
-                    for vuln in email_result.vulnerabilities:
+                    for vuln in filtered_vulns:
                         skip_message = self._create_skip_message(vuln)
                         await client.chat_postMessage(
                             channel=channel_id,
