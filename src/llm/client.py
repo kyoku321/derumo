@@ -20,10 +20,14 @@ class LLMClient:
     def chat_completion(
         self,
         messages: List[Dict],
-        temperature: float = 0.0,
+        temperature: float = None,
         max_tokens: int = 4096,
-        enable_thinking: bool = True
+        enable_thinking: bool = None,
+        top_p: float = None
     ) -> str:
+        temperature = temperature if temperature is not None else Config.LLM_TEMPERATURE
+        top_p = top_p if top_p is not None else Config.LLM_TOP_P
+        enable_thinking = enable_thinking if enable_thinking is not None else Config.LLM_ENABLE_THINKING
         if Config.DEBUG:
             print(f"\n{'='*60}")
             print(f"🚀 开始调用 LLM API")
@@ -45,7 +49,8 @@ class LLMClient:
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": temperature,
-            "top_p": 1.0
+            "top_p": top_p,
+            "enable_thinking": enable_thinking
         }
 
         if Config.DEBUG:

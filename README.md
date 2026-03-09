@@ -1,186 +1,115 @@
-# Security Patch Bot
+# Security Patch Bot - Simplified Advisory Mode
 
-Slack-based security patch management bot with AI-powered email parsing and automated patch execution.
+Slack-based security email advisor that analyzes vulnerability emails and provides command suggestions.
 
 ## Features
 
-- 📧 **AI Email Parsing**: Uses LLM to parse security vulnerability emails and extract key information
-- 🔴 **Risk Assessment**: Automatically assesses risk levels and applies appropriate actions
-- 🔧 **Automated Patching**: Executes security patches on remote servers with user confirmation
-- 🔒 **Multi-OS Support**: Supports Ubuntu/Debian (apt) and CentOS/RHEL/AWS Linux (yum)
-- 📊 **Real-time Feedback**: Provides real-time execution results in Slack threads
+- 📧 **AI Email Parsing**: Uses LLM to parse security vulnerability emails
+- 🔴 **Risk Assessment**: Automatically assesses risk levels and applies appropriate emojis
+- 💡 **Command Suggestions**: Generates OS-appropriate patch commands using vLLM
+- 🎯 **Advisory Only**: No automatic execution - provides guidance only
+
+## Deployment
+
+### Docker Deployment
+
+1. **Build Image**
+```bash
+docker login core.harbor.cloudcore-tu.net
+g.qu@ntt.com
+docker tag derumo:latest core.harbor.cloudcore-tu.net/aggpf/derumo:latest
+docker push core.harbor.cloudcore-tu.net/aggpf/derumo:latest
+
+docker tag derumo:latest quguangyu/derumo:latest
+docker push quguangyu/derumo:latest
+```
+
+
+
+```bash
+docker buildx build \
+  --platform=linux/amd64 \
+  -t derumo:latest \
+  .
+```
+
+2. **Run Container**
+```bash
+docker run -d \
+  --name derumo \
+  --env-file .env \
+  -v $(pwd)/data/hosts.json:/app/data/hosts.json \
+  derumo:latest
+```
+
+### Helm Deployment (Kubernetes)
+
+1. **Configure values.yaml**
+Edit `charts/derumo/values.yaml` with your settings (API URL, model name, etc.) and Slack tokens.
+
+2. **Install Chart**
+```bash
+helm upgrade --install derumo ./charts/derumo
+```
+
+## How It Works
+
+### Risk Level 1-4 (Low Risk)
+
+1. Bot detects email with `リスクレベル` keyword
+2. Parses vulnerability information
+3. Adds 🔵 emoji
+4. Posts skip message in thread: "リスクレベルX は無視できます"
+
+### Risk Level 5 (High Risk)
+
+1. Bot detects high-risk vulnerability
+2. Adds 🔴 emoji  
+3. Generates command suggestions using vLLM based on:
+   - Package name
+   - Target host OS type
+   - Security patch requirements
+4. Posts detailed advisory in thread with:
+   - Vulnerability details
+   - Step-by-step commands for each host
+   - Safety warnings
 
 ## Architecture
 
 ```
 derumo/
 ├── src/
-│   ├── bot/                 # Slack Bot handlers and messages
-│   ├── llm/                 # LLM client integration
-│   ├── parser/              # Email parsing logic
-│   ├── skills/              # Agent skills and SSH operations
-│   └── models/              # Data models
+│   ├── bot/
+│   │   ├── app.py           # Slack Bolt app setup
+│   │   └── handlers.py      # Event handlers
+│   ├── llm/
+│   │   ├── client.py        # vLLM client
+│   │   ├── prompts.py       # Email parsing prompts
+│   │   └── command_prompts.py  # Command generation prompts
+│   ├── parser/
+│   │   └── email_parser.py  # Email parsing logic
+│   ├── skills/
+│   │   ├── executor.py      # Command suggestion generator
+│   │   └── ssh_operations.py  # Host config manager
+│   ├── models/
+│   │   ├── email.py         # Vulnerability data models
+│   │   └── host.py          # Host info model
+│   ├── config.py            # Configuration
+│   └── main.py              # Entry point
 ├── data/
-│   └── hosts.json           # Server configurations
-├── .env                     # Environment variables
-└── requirements.txt
+│   └── hosts.json           # Host configurations (via ConfigMap in K8s)
+└── .env                     # Environment variables (via Secret in K8s)
 ```
-
-## Setup
-
-### 1. Install Dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### 2. Configure Environment Variables
-
-Copy `.env.example` to `.env` and fill in your credentials:
-
-```bash
-cp .env.example .env
-```
-
-Edit `.env`:
-
-```bash
-# Slack
-SLACK_BOT_TOKEN=xoxb-your-bot-token
-SLACK_APP_TOKEN=xapp-your-app-token
-
-# LLM
-LLM_API_URL=https://glm.aggpf.gpu-k8s.cloudcore-tu.net/v1/chat/completions
-LLM_MODEL=glm-4.7-fp8
-
-# SSH
-SSH_USERNAME=admin
-SSH_PASSWORD=your_password_here
-```
-
-### 3. Configure Hosts
-
-Edit `data/hosts.json`:
-
-```json
-{
-  "server2": {
-    "hostname": "server2.example.com",
-    "os_type": "ubuntu"
-  },
-  "server3": {
-    "hostname": "server3.example.com",
-    "os_type": "amzn"
-  },
-  "server4": {
-    "hostname": "server4.example.com",
-    "os_type": "centos"
-  }
-}
-```
-
-### 4. Setup Slack App
-
-1. Create a Slack App at https://api.slack.com/apps
-2. Enable **Socket Mode**
-3. Add the following OAuth scopes:
-   - `channels:history`
-   - `chat:write`
-   - `reactions:write`
-4. Install the app to your workspace
-5. Invite the bot to the channel where security emails are posted
-
-### 5. Run the Bot
-
-```bash
-python src/main.py
-```
-
-## Usage
-
-### Triggering the Bot
-
-The bot listens for messages containing `リスクレベル` (risk level).
-
-### Risk Level 1-4 (Low Risk)
-
-1. Bot detects security email with low risk level
-2. Adds 🔵 emoji to the message
-3. Posts a thread message explaining no action is needed
-
-### Risk Level 5 (High Risk)
-
-1. Bot detects security email with high risk level
-2. Adds 🔴 emoji to the message
-3. Posts a confirmation dialog in the thread with:
-   - Vulnerability details
-   - Target host selector
-   - Package name input
-   - Execute/Cancel buttons
-4. User clicks "Execute" to approve patch
-5. Bot executes the following steps in the thread:
-   - Check current package version
-   - Apply security patch
-   - Verify patch installation
-6. Bot posts real-time results for each step
-
-## Agent Skills
-
-The bot uses function calling to execute the following skills:
-
-1. **check_package_version**: Check the current version of a package
-2. **apply_security_patch**: Install security updates for a package
-3. **verify_patch**: Verify that the patch was successfully applied
-
-## Security
-
-- Credentials stored in environment variables
-- No hardcoded passwords
-- SSH connections use Paramiko with secure key handling
-- All operations require user confirmation before execution
-- Command whitelist - only predefined safe commands are executed
 
 ## Development
 
-### Running Tests
-
 ```bash
+# Run tests
 python -m pytest tests/
+
+# Check setup
+python check_setup.py
+
+# Debug mode
+# Set DEBUG=True in .env
 ```
-
-### Adding New Hosts
-
-Add entries to `data/hosts.json`:
-
-```json
-{
-  "new-host": {
-    "hostname": "new-host.example.com",
-    "os_type": "ubuntu"
-  }
-}
-```
-
-## Troubleshooting
-
-### Bot not responding to messages
-
-- Ensure the bot is invited to the channel
-- Check that the message contains `リスクレベル`
-- Verify the Slack app has the required permissions
-
-### SSH connection failures
-
-- Verify SSH credentials in `.env`
-- Check that the server is accessible
-- Ensure the SSH port (22) is not blocked by firewall
-
-### LLM parsing errors
-
-- Check LLM API URL and model name in `.env`
-- Verify the LLM endpoint is accessible
-- Review email format matches expected structure
-
-## License
-
-MIT

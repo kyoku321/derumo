@@ -3,7 +3,7 @@ from slack_bolt.app.async_app import AsyncApp
 from slack_sdk.web.async_client import AsyncWebClient
 from src.parser.email_parser import EmailParser
 from src.skills.executor import AgentExecutor
-from src.bot.messages import Messages
+from src.config import Config
 
 RISK_LEVEL_PATTERN = re.compile(r"リスクレベル")
 
@@ -17,17 +17,16 @@ class SlackBotHandler:
     def setup_handlers(self):
         @self.app.event("message")
         async def handle_security_email(message, client: AsyncWebClient, say, logger):
+            """Handle incoming security email messages"""
             print(f"\n{'='*60}")
-            print(f"🚨🚨🚨 handle_security_email 被调用了！")
-            print(f"   Message: {message}")
+            print(f"🚨 Security email detected")
             print(f"{'='*60}\n")
 
-            from src.config import Config
             channel_id = message["channel"]
             ts = message["ts"]
             text = message.get("text", "")
 
-            # If text is empty but there's an email file, use the file content
+            # Handle email file attachments
             if not text and 'files' in message and message['files']:
                 file = message['files'][0]
                 if file.get('filetype') == 'email':
@@ -37,125 +36,165 @@ class SlackBotHandler:
                 return
 
             if Config.DEBUG:
-                print(f"\n{'='*60}")
-                print(f"✅ 关键词匹配成功！触发安全邮件处理流程")
+                print(f"✅ Keyword matched - processing security email")
                 print(f"   Channel: {channel_id}")
-                print(f"   Timestamp: {ts}")
-                print(f"   Message Text: {text[:200] if len(text) > 200 else text}")
-                print(f"   Full Text Length: {len(text)} chars")
-                print(f"{'='*60}\n")
+                print(f"   Text length: {len(text)} chars\n")
 
-            logger.info(f"关键词匹配成功 - Channel: {channel_id}, Timestamp: {ts}")
+            logger.info(f"Security email detected - Channel: {channel_id}, TS: {ts}")
 
             try:
-                email_content = text
+                # Parse email for ALL vulnerabilities
                 if Config.DEBUG:
-                    print(f"🔄 开始解析邮件内容...")
-                    print(f"   Content Preview: {email_content[:100] if email_content else '(empty)'}...")
+                    print(f"🔄 Parsing email content...")
 
-                result = self.parser.parse(email_content)
+                email_result = self.parser.parse(text)
 
                 if Config.DEBUG:
-                    print(f"✅ 解析完成！")
-                    print(f"   Risk Level: {result.risk_level}")
-                    print(f"   Package: {result.package_name}")
-                    print(f"   CVE ID: {result.cve_id}")
+                    print(f"✅ Parsed {len(email_result.vulnerabilities)} vulnerabilities")
 
-                if result.risk_level >= 5:
+                # Filter vulnerabilities based on keywords and risk level
+                filtered_vulns = []
+                for vuln in email_result.vulnerabilities:
+                    title = vuln.title
+                    risk = vuln.risk_level
+                    
+                    # 1. Ignore if title contains "更新"
+                    if "更新" in title:
+                        if Config.DEBUG:
+                            print(f"⏩ Ignoring vulnerability (Keyword: 更新): {title}")
+                        continue
+                    
+                    # 2. Ignore if title contains "初報" and risk is 1-4
+                    if "初報" in title and risk < 5:
+                        if Config.DEBUG:
+                            print(f"⏩ Ignoring vulnerability (Keyword: 初報, Risk: {risk}): {title}")
+                        continue
+                    
+                    filtered_vulns.append(vuln)
+
+                if not filtered_vulns:
+                    if Config.DEBUG:
+                        print("ℹ️ No vulnerabilities remaining after filtering.")
+                    return
+
+                if Config.DEBUG:
+                    print(f"✅ {len(filtered_vulns)} vulnerabilities remaining after filtering")
+
+                # Filter for risk level 5
+                risk_5_vulns = [v for v in filtered_vulns if v.risk_level >= 5]
+                
+                if risk_5_vulns:
+                    # If there's at least one risk 5, only process risk 5s
+                    if Config.DEBUG:
+                        print(f"🚨 Risk level 5 detected. Processing {len(risk_5_vulns)} vulnerabilities.")
+
+                    # Add red emoji once
                     await client.reactions_add(
                         channel=channel_id,
                         timestamp=ts,
-                        name="thumbsup"
+                        name="red_circle"
                     )
 
-                    blocks = Messages.create_confirmation_blocks(result)
-                    await client.chat_postMessage(
-                        channel=channel_id,
-                        thread_ts=ts,
-                        blocks=blocks,
-                        text=f"需要立即处理的安全漏洞 (风险等级 {result.risk_level})"
-                    )
+                    # Post advice for each risk 5 vulnerability
+                    for vuln in risk_5_vulns:
+                        advice_message = await self._generate_advice(vuln)
+                        await client.chat_postMessage(
+                            channel=channel_id,
+                            thread_ts=ts,
+                            text=advice_message
+                        )
                 else:
+                    # Only low risk vulnerabilities
+                    if Config.DEBUG:
+                        print(f"🔵 No risk level 5 detected. Processing all {len(email_result.vulnerabilities)} low-risk vulnerabilities.")
+
+                    # Add blue emoji once
                     await client.reactions_add(
                         channel=channel_id,
                         timestamp=ts,
-                        name="thumbsdown"
+                        name="large_blue_circle"
                     )
 
-                    await client.chat_postMessage(
-                        channel=channel_id,
-                        thread_ts=ts,
-                        text=Messages.create_skip_message(result)
-                    )
+                    # Post skip message for each
+                    for vuln in filtered_vulns:
+                        skip_message = self._create_skip_message(vuln)
+                        await client.chat_postMessage(
+                            channel=channel_id,
+                            thread_ts=ts,
+                            text=skip_message
+                        )
 
             except Exception as e:
+                # Handle "already_reacted" separately if it somehow occurs
+                if "already_reacted" in str(e):
+                    if Config.DEBUG:
+                        print("⚠️ Already reacted to this message.")
+                    return
+
                 if Config.DEBUG:
-                    print(f"\n{'='*60}")
-                    print(f"❌ 邮件解析失败！")
-                    print(f"   Error: {str(e)}")
-                    print(f"{'='*60}\n")
+                    print(f"❌ Email parsing failed: {str(e)}")
+                    import traceback
+                    traceback.print_exc()
 
                 await client.chat_postMessage(
                     channel=channel_id,
                     thread_ts=ts,
-                    text=f"❌ 邮件解析失败: {str(e)}"
+                    text=f"❌ メール解析エラー: {str(e)}"
                 )
+    
+    def _create_skip_message(self, vuln) -> str:
+        """Create message for low-risk vulnerabilities"""
+        return (
+            f"🔵 **リスクレベル {vuln.risk_level} - 対応不要**\n\n"
+            f"脆弱性ID: {vuln.vulnerability_id}\n"
+            f"タイトル: {vuln.title}\n\n"
+            f"リスクレベル{vuln.risk_level}は無視できます。"
+        )
+    
+    async def _generate_advice(self, vuln) -> str:
+        """Generate command suggestions for high-risk vulnerabilities"""
+        # Build advice message header
+        advice = f"🔴 **リスクレベル {vuln.risk_level} - 緊急対応が必要**\n\n"
+        advice += f"**脆弱性情報:**\n"
+        advice += f"- ID: {vuln.vulnerability_id}\n"
+        advice += f"- タイトル: {vuln.title}\n"
+        advice += f"- CVE: {vuln.cve_id}\n"
+        advice += f"- 対象ホスト: {', '.join(vuln.target_hosts)}\n"
+        advice += f"- パッケージ: {vuln.package_name}\n"
+        advice += f"- 対策期限: {vuln.deadline}\n"
+        advice += f"- CVSS: {vuln.cvss_score}\n\n"
         
-        @self.app.action("execute_patch")
-        async def handle_execute_patch(ack, body, client: AsyncWebClient):
-            await ack()
-            
-            channel_id = body["channel"]["id"]
-            thread_ts = body["message"]["thread_ts"]
-            message_ts = body["message"]["ts"]
-            
+        # Generate command suggestions for each host
+        advice += "**推奨される対応手順:**\n\n"
+        
+        for host in vuln.target_hosts:
             try:
-                values = body["state"]["values"]
-                target_host = values["host_select"]["selected_option"]["value"]
-                package_name = values["package_input"]["value"]
+                # Check if host exists in configuration
+                if host not in self.executor.ssh.hosts:
+                    advice += f"⚠️ {host}: ホスト設定が見つかりません\n\n"
+                    continue
                 
-                await client.chat_update(
-                    channel=channel_id,
-                    ts=message_ts,
-                    blocks=Messages.create_executing_blocks()
+                host_info = self.executor.ssh.get_host_info(host)
+                
+                # Generate execution plan
+                execution_plan = self.executor.plan_execution(
+                    hostname=host,
+                    package_name=vuln.package_name,
+                    task_description=f"{vuln.package_name} のセキュリティパッチ適用"
                 )
                 
-                async def thread_callback(text: str):
-                    await client.chat_postMessage(
-                        channel=channel_id,
-                        thread_ts=thread_ts,
-                        text=text
-                    )
+                advice += f"**{host}** (OS: {host_info.os_type}):\n"
+                for step in execution_plan:
+                    advice += f"{step.step_number}. {step.description}\n"
+                    advice += f"   ```\n   {step.command}\n   ```\n"
+                advice += "\n"
                 
-                await thread_callback(f"🚀 开始在 `{target_host}` 上处理 `{package_name}` 的安全补丁...")
-                
-                await self.executor.execute(
-                    user_message=f"在主机 {target_host} 上升级软件包 {package_name}",
-                    thread_callback=thread_callback
-                )
-                
-                await client.chat_update(
-                    channel=channel_id,
-                    ts=message_ts,
-                    blocks=Messages.create_completed_blocks()
-                )
-            
             except Exception as e:
-                await client.chat_postMessage(
-                    channel=channel_id,
-                    thread_ts=thread_ts,
-                    text=f"❌ 执行失败: {str(e)}"
-                )
+                if Config.DEBUG:
+                    print(f"❌ Failed to generate advice for {host}: {e}")
+                advice += f"⚠️ {host}: コマンド生成エラー - {str(e)}\n\n"
         
-        @self.app.action("cancel_patch")
-        async def handle_cancel_patch(ack, body, client: AsyncWebClient):
-            await ack()
-            
-            channel_id = body["channel"]["id"]
-            message_ts = body["message"]["ts"]
-            
-            await client.chat_update(
-                channel=channel_id,
-                ts=message_ts,
-                text="❌ 已取消安全补丁操作"
-            )
+        advice += "---\n"
+        advice += "⚠️ **注意**: 上記コマンドは参考です。実行前に内容を確認してください。"
+        
+        return advice
